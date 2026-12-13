@@ -210,3 +210,21 @@ def test_delta_pose_conversion_rejects_unsupported_rotation_mappings(scales, mes
 
     with pytest.raises(ValueError, match=message):
         delta_pose_to_pd_ee_delta(controller, delta_pose)
+
+
+@pytest.mark.parametrize("signs", [[1, 1, 1], [-1, 1, -1], [1, -1, 1]])
+def test_delta_pose_conversion_uses_feasible_equivalent_euler_branch(signs):
+    expected_euler = torch.tensor([2.9, 0.2, 2.9], dtype=torch.float64)
+    scale = np.array([1.0, 4.0, 1.0]) * np.array(signs)
+    matrix = rotation_conversions.euler_angles_to_matrix(expected_euler, "XYZ")
+    quaternion = rotation_conversions.matrix_to_quaternion(matrix)
+    inverse_delta = rotation_conversions.quaternion_invert(quaternion)
+    from mani_skill.trajectory.utils.actions.conversion import inverse_delta_to_pd_ee_euler
+
+    assert np.linalg.norm(expected_euler.numpy() / scale) > 1
+    action = inverse_delta_to_pd_ee_euler(inverse_delta.numpy(), scale)
+    assert np.linalg.norm(action) < 1
+    reconstructed = rotation_conversions.euler_angles_to_matrix(
+        torch.from_numpy(action * scale), "XYZ"
+    )
+    torch.testing.assert_close(reconstructed, matrix, atol=1e-6, rtol=1e-6)
