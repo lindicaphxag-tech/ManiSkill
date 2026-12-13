@@ -89,6 +89,27 @@ def inverse_delta_to_pd_ee_euler(
     # before applying this scale. Returning such an action would silently
     # replay a smaller rotation rather than the requested target delta.
     if np.linalg.norm(normalized_action) > 1.0 + 1e-6:
+        # Away from gimbal lock, XYZ has two Euler branches modulo 2*pi.
+        # Wrapping each angle minimizes its absolute value on that branch,
+        # which also minimizes the norm under diagonal action scaling.
+        # Preserve the original representation when it is already feasible.
+        alternative = np.array(
+            [euler[0] + np.pi, np.pi - euler[1], euler[2] + np.pi],
+            dtype=np.float64,
+        )
+        alternative = (alternative + np.pi) % (2 * np.pi) - np.pi
+        candidate = alternative / scale
+        if np.linalg.norm(candidate) <= 1.0 + 1e-6:
+            # Verify reconstruction; near a singularity the source Euler
+            # extraction may not preserve the intended rotation accurately.
+            candidate_matrix = rotation_conversions.euler_angles_to_matrix(
+                torch.from_numpy(alternative), "XYZ"
+            )
+            target_matrix = rotation_conversions.quaternion_to_matrix(
+                target_delta
+            ).to(dtype=candidate_matrix.dtype)
+            if torch.allclose(candidate_matrix, target_matrix, atol=1e-6, rtol=1e-6):
+                return candidate
         raise ValueError(
             "requested rotation exceeds the controller's unit-norm action limit"
         )
